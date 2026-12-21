@@ -1,0 +1,43 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model KeywordRule {
+  id              String   @id @default(cuid())
+  keyword         String
+  matchMode       String   @default("contains") // "exact" | "contains"
+  mediaId         String?
+  dmMessage       String
+  buttonLabel     String?
+  followUpMessage String?
+  followUpUrl     String?
+  publicReplies   String?  // JSON array of string variants
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isActive])
+  @@index([mediaId])
+}
+
+model Log {
+  id             String   @id @default(cuid())
+  commentId      String   @unique
+  mediaId        String?
+  senderId       String?
+  commentText    String?
+  matchedKeyword String?
+  actionType     String   // "private_reply" | "public_reply" | "followup_dm"
+  status         String   // "sent" | "skipped" | "error"
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([actionType])
+}
