@@ -4,8 +4,9 @@ import { prisma } from "./prisma";
 import {
   buildFollowUpPayload,
   buildFollowUpText,
-  findMatchingRule,
+  findMatchingRuleWithKeyword,
   parseFollowUpPayload,
+  parseKeywords,
   pickRandomPublicReply,
 } from "./matcher";
 
@@ -356,8 +357,9 @@ async function handleCommentEvent(
   });
   if (activeRules.length === 0) return;
 
-  const matchedRule = findMatchingRule(activeRules, commentText, mediaId);
-  if (!matchedRule) return;
+  const match = findMatchingRuleWithKeyword(activeRules, commentText, mediaId);
+  if (!match) return;
+  const { rule: matchedRule, matchedKeyword } = match;
 
   // 4. Atomically reserve private_reply log row
   const privateLogId = await reserveLogRow({
@@ -365,7 +367,7 @@ async function handleCommentEvent(
     mediaId,
     senderId,
     commentText,
-    matchedKeyword: matchedRule.keyword,
+    matchedKeyword,
     actionType: "private_reply",
   });
   if (!privateLogId) return;
@@ -406,7 +408,7 @@ async function handleCommentEvent(
     mediaId,
     senderId,
     commentText: publicReplyText,
-    matchedKeyword: matchedRule.keyword,
+    matchedKeyword,
     actionType: "public_reply",
   });
   if (!publicLogId) return;
@@ -475,12 +477,14 @@ async function handleMessagingEvent(
     where: { id: ruleId },
   });
 
+  const primaryKeyword = rule ? (parseKeywords(rule.keyword)[0] ?? rule.keyword) : null;
+
   const logId = await reserveLogRow({
     commentId: logKey,
     mediaId: rule?.mediaId ?? null,
     senderId,
     commentText: triggerText,
-    matchedKeyword: rule?.keyword ?? null,
+    matchedKeyword: primaryKeyword,
     actionType: "followup_dm",
   });
   if (!logId) return;

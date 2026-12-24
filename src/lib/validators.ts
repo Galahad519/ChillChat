@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { parseKeywords, serializeKeywords } from "./matcher";
+
+export const MAX_KEYWORDS_PER_RULE = 20;
+export const MAX_KEYWORD_LENGTH = 100;
 
 export const MATCH_MODES = ["exact", "contains"] as const;
 export type MatchMode = (typeof MATCH_MODES)[number];
@@ -70,13 +74,23 @@ const publicRepliesInputSchema = z
     message: "Chaque variante de réponse publique doit faire 500 caractères maximum.",
   });
 
+const keywordsInputSchema = z
+  .union([z.array(z.string()), z.string()])
+  .transform((val) => parseKeywords(val))
+  .refine((arr) => arr.length >= 1, {
+    message: "Au moins un mot-clé est requis.",
+  })
+  .refine((arr) => arr.length <= MAX_KEYWORDS_PER_RULE, {
+    message: `Vous pouvez définir au maximum ${MAX_KEYWORDS_PER_RULE} mots-clés par règle.`,
+  })
+  .refine((arr) => arr.every((kw) => kw.length <= MAX_KEYWORD_LENGTH), {
+    message: `Chaque mot-clé ne peut pas dépasser ${MAX_KEYWORD_LENGTH} caractères.`,
+  })
+  .transform((arr) => serializeKeywords(arr));
+
 export const createRuleSchema = z
   .object({
-    keyword: z
-      .string()
-      .trim()
-      .min(1, "Le mot-clé est requis.")
-      .max(100, "Le mot-clé ne peut pas dépasser 100 caractères."),
+    keyword: keywordsInputSchema,
     matchMode: z.enum(MATCH_MODES).default("contains"),
     mediaId: optionalTrimmedString(100, "Le media_id"),
     dmMessage: z
@@ -102,12 +116,7 @@ export const createRuleSchema = z
 
 export const updateRuleSchema = z
   .object({
-    keyword: z
-      .string()
-      .trim()
-      .min(1, "Le mot-clé est requis.")
-      .max(100, "Le mot-clé ne peut pas dépasser 100 caractères.")
-      .optional(),
+    keyword: keywordsInputSchema.optional(),
     matchMode: z.enum(MATCH_MODES).optional(),
     mediaId: z
       .string()

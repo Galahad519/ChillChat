@@ -46,6 +46,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import type { ConfigStatus } from "@/lib/config";
+import { parseKeywords } from "@/lib/matcher";
 
 export interface SerializedLog {
   id: string;
@@ -230,9 +231,13 @@ export function DashboardClient({
     setRules((prev) =>
       isEdit ? prev.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...prev]
     );
+    const kws = parseKeywords(saved.keyword);
     toast({
       title: isEdit ? "Règle mise à jour" : "Règle créée",
-      description: `Mot-clé « ${saved.keyword} » enregistré.`,
+      description:
+        kws.length > 1
+          ? `Mots-clés « ${kws.join(", ")} » enregistrés.`
+          : `Mot-clé « ${saved.keyword} » enregistré.`,
     });
   }
 
@@ -253,9 +258,13 @@ export function DashboardClient({
         throw new Error("Failed to toggle");
       }
 
+      const kws = parseKeywords(rule.keyword);
       toast({
         title: nextState ? "Règle activée" : "Règle désactivée",
-        description: `Le mot-clé « ${rule.keyword} » est maintenant ${nextState ? "actif" : "inactif"}.`,
+        description:
+          kws.length > 1
+            ? `Les mots-clés « ${kws.join(", ")} » sont maintenant ${nextState ? "actifs" : "inactifs"}.`
+            : `Le mot-clé « ${rule.keyword} » est maintenant ${nextState ? "actif" : "inactif"}.`,
       });
     } catch {
       setRules((prev) =>
@@ -289,12 +298,15 @@ export function DashboardClient({
       }
 
       const removedId = deletingRule.id;
-      const removedKeyword = deletingRule.keyword;
+      const removedKeywords = parseKeywords(deletingRule.keyword);
       setRules((prev) => prev.filter((r) => r.id !== removedId));
       setDeletingRule(null);
       toast({
         title: "Règle supprimée",
-        description: `Le mot-clé « ${removedKeyword} » a été supprimé.`,
+        description:
+          removedKeywords.length > 1
+            ? `Les mots-clés « ${removedKeywords.join(", ")} » ont été supprimés.`
+            : `Le mot-clé « ${removedKeywords[0] ?? deletingRule.keyword} » a été supprimé.`,
       });
     } catch {
       toast({
@@ -540,19 +552,30 @@ export function DashboardClient({
                       </p>
                     )}
                     <div className="mt-4 flex flex-wrap gap-1.5">
-                      {scopedRules.map((r) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => {
-                            setNavSection("dashboard");
-                            setActiveTab("rules");
-                          }}
-                          className="cursor-pointer rounded-md bg-[#E7F8EF] px-2.5 py-1 font-mono text-xs font-semibold uppercase text-[#15803D] transition-opacity hover:opacity-85"
-                        >
-                          {r.keyword}
-                        </button>
-                      ))}
+                      {scopedRules.map((r) => {
+                        const kws = parseKeywords(r.keyword);
+                        const primary = kws[0] ?? r.keyword;
+                        const extra = kws.length - 1;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            title={kws.join(", ")}
+                            onClick={() => {
+                              setNavSection("dashboard");
+                              setActiveTab("rules");
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#E7F8EF] px-2.5 py-1 font-mono text-xs font-semibold uppercase text-[#15803D] transition-opacity hover:opacity-85"
+                          >
+                            <span>{primary}</span>
+                            {extra > 0 && (
+                              <span className="rounded bg-[#15803D]/15 px-1 text-[10px] font-bold">
+                                +{extra}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </Card>
                 ))}
@@ -809,8 +832,8 @@ export function DashboardClient({
                     <Table>
                       <TableHeader>
                         <TableRow className="border-b border-[#E6E4DF] bg-[#FAF9F6]/60 hover:bg-[#FAF9F6]/60">
-                          <TableHead className="w-[140px] text-[11px] font-semibold uppercase tracking-wider text-[#646A73]">
-                            Mot-clé
+                          <TableHead className="w-[210px] text-[11px] font-semibold uppercase tracking-wider text-[#646A73]">
+                            Mots-clés
                           </TableHead>
                           <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-[#646A73]">
                             Premier DM (Private Reply)
@@ -832,6 +855,9 @@ export function DashboardClient({
                       <TableBody className="divide-y divide-[#E6E4DF]">
                         {filteredRules.map((rule) => {
                           const tunnel24h = hasTunnel24h(rule);
+                          const ruleKeywords = parseKeywords(rule.keyword);
+                          const visibleKeywords = ruleKeywords.slice(0, 4);
+                          const hiddenCount = ruleKeywords.length - visibleKeywords.length;
 
                           return (
                             <TableRow
@@ -840,14 +866,35 @@ export function DashboardClient({
                                 !rule.isActive ? "opacity-60" : ""
                               }`}
                             >
-                              {/* Mot-clé */}
+                              {/* Mots-clés */}
                               <TableCell className="align-top py-4">
-                                <div className="flex flex-col items-start gap-1">
-                                  <span className="inline-flex rounded-md bg-[#E7F8EF] px-2.5 py-1 font-mono text-xs font-semibold uppercase text-[#15803D]">
-                                    {rule.keyword}
-                                  </span>
+                                <div className="flex flex-col items-start gap-1.5">
+                                  <div
+                                    className="flex flex-wrap items-center gap-1"
+                                    title={
+                                      ruleKeywords.length > 1
+                                        ? ruleKeywords.join(", ")
+                                        : undefined
+                                    }
+                                  >
+                                    {visibleKeywords.map((kw) => (
+                                      <span
+                                        key={kw}
+                                        className="inline-flex max-w-[180px] truncate rounded-md bg-[#E7F8EF] px-2 py-0.5 font-mono text-xs font-semibold uppercase text-[#15803D]"
+                                      >
+                                        {kw}
+                                      </span>
+                                    ))}
+                                    {hiddenCount > 0 && (
+                                      <span className="inline-flex rounded-md border border-[#25C16F]/30 bg-[#FAF9F6] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#15803D]">
+                                        +{hiddenCount}
+                                      </span>
+                                    )}
+                                  </div>
                                   <span className="text-[11px] text-[#646A73]">
                                     {rule.matchMode === "exact" ? "Exact" : "Contient"}
+                                    {ruleKeywords.length > 1 &&
+                                      ` · ${ruleKeywords.length} variantes`}
                                   </span>
                                 </div>
                               </TableCell>
@@ -1171,11 +1218,36 @@ export function DashboardClient({
               Supprimer la règle ?
             </DialogTitle>
             <DialogDescription className="text-[#646A73]">
-              Le mot-clé{" "}
-              <strong className="rounded bg-[#E7F8EF] px-1.5 py-0.5 font-mono uppercase text-[#15803D]">
-                {deletingRule?.keyword}
-              </strong>{" "}
-              ne déclenchera plus d&apos;automatisation. L&apos;historique existant est conservé.
+              {(() => {
+                const kws = parseKeywords(deletingRule?.keyword);
+                if (kws.length > 1) {
+                  return (
+                    <>
+                      Les mots-clés{" "}
+                      <span className="inline-flex flex-wrap gap-1 align-middle">
+                        {kws.map((kw) => (
+                          <strong
+                            key={kw}
+                            className="rounded bg-[#E7F8EF] px-1.5 py-0.5 font-mono uppercase text-[#15803D]"
+                          >
+                            {kw}
+                          </strong>
+                        ))}
+                      </span>{" "}
+                      ne déclencheront plus d&apos;automatisation. L&apos;historique existant est conservé.
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    Le mot-clé{" "}
+                    <strong className="rounded bg-[#E7F8EF] px-1.5 py-0.5 font-mono uppercase text-[#15803D]">
+                      {deletingRule?.keyword}
+                    </strong>{" "}
+                    ne déclenchera plus d&apos;automatisation. L&apos;historique existant est conservé.
+                  </>
+                );
+              })()}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="pt-2">

@@ -20,9 +20,11 @@ interface SimulationResult {
   matched: boolean;
   reason: string;
   message: string;
+  matchedKeyword?: string | null;
   rule: {
     id: string;
     keyword: string;
+    keywords?: string[];
     matchMode: string;
     mediaId: string | null;
     dmMessage: string;
@@ -162,7 +164,7 @@ export function SimulateDialog({ open, onOpenChange }: SimulateDialogProps) {
 
                 {result.rule && (
                   <Badge className="rounded-md border-0 bg-[#E7F8EF] font-mono text-[11px] font-semibold uppercase text-[#15803D]">
-                    {result.rule.keyword}
+                    {result.matchedKeyword ?? result.rule.keyword}
                   </Badge>
                 )}
               </div>
@@ -186,6 +188,29 @@ export function SimulateDialog({ open, onOpenChange }: SimulateDialogProps) {
                       </strong>
                     </span>
                   </div>
+
+                  {result.rule.keywords && result.rule.keywords.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span>Variantes de la règle :</span>
+                      {result.rule.keywords.map((kw) => {
+                        const isMatched =
+                          result.matchedKeyword &&
+                          kw.toLowerCase() === result.matchedKeyword.toLowerCase();
+                        return (
+                          <span
+                            key={kw}
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                              isMatched
+                                ? "bg-[#E7F8EF] text-[#15803D] ring-1 ring-[#25C16F]/40"
+                                : "bg-white text-[#646A73] ring-1 ring-[#E6E4DF]"
+                            }`}
+                          >
+                            {kw}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Private Reply Preview */}
                   <div className="rounded-md border border-border bg-card p-3">

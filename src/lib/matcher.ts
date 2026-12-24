@@ -7,6 +7,40 @@ function normalizeText(value: string): string {
 }
 
 /**
+ * Parses a rule's stored keyword string (single keyword or comma/semicolon/newline-separated
+ * variants, or a string array) into a deduplicated list of non-empty keywords.
+ */
+export function parseKeywords(raw: string | string[] | null | undefined): string[] {
+  if (!raw) return [];
+
+  const parts = Array.isArray(raw)
+    ? raw.flatMap((item) => (typeof item === "string" ? item.split(/[,;\r\n]+/) : []))
+    : raw.split(/[,;\r\n]+/);
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = normalizeText(trimmed);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+
+  return result;
+}
+
+/**
+ * Serializes one or more keyword variants into the canonical comma-separated format
+ * persisted in `KeywordRule.keyword`.
+ */
+export function serializeKeywords(raw: string | string[] | null | undefined): string {
+  return parseKeywords(raw).join(", ");
+}
+
+/**
  * Parses a JSON-encoded string array of public reply variants from the database.
  */
 export function parsePublicReplies(raw: string | null | undefined): string[] {
@@ -71,66 +105,119 @@ export function parseFollowUpPayload(payload: string | null | undefined): string
 }
 
 /**
- * Checks whether a single active rule matches a comment text and optional mediaId.
+ * Returns the best matching keyword variant for a single active rule against a comment
+ * text and optional mediaId, or null if the rule does not match.
  * - Trimmed & case-insensitive.
- * - "exact": normalized comment equals normalized keyword.
- * - "contains": normalized comment contains normalized keyword.
+ * - "exact": normalized comment equals one of the rule's normalized keywords.
+ * - "contains": normalized comment contains one of the rule's normalized keywords.
+ * - If multiple variants in the rule match, returns the longest (most specific) one.
+ */
+export function findMatchedKeyword(
+  rule: Pick<KeywordRule, "keyword" | "matchMode" | "mediaId" | "isActive">,
+  commentText: string,
+  mediaId?: string | null
+): string | null {
+  if (!rule.isActive) return null;
+
+  if (rule.mediaId && rule.mediaId.trim().length > 0) {
+    if (!mediaId || rule.mediaId.trim() !== mediaId.trim()) {
+      return null;
+    }
+  }
+
+  const normalizedComment = normalizeText(commentText);
+  if (!normalizedComment) return null;
+
+  const keywords = parseKeywords(rule.keyword);
+  if (keywords.length === 0) return null;
+
+  let bestMatch: string | null = null;
+  let bestNormalizedLength = -1;
+
+  for (const kw of keywords) {
+    const normalizedKeyword = normalizeText(kw);
+    if (!normalizedKeyword) continue;
+
+    const isMatch =
+      rule.matchMode === "exact"
+        ? normalizedComment === normalizedKeyword
+        : normalizedComment.includes(normalizedKeyword);
+
+    if (isMatch && normalizedKeyword.length > bestNormalizedLength) {
+      bestMatch = kw;
+      bestNormalizedLength = normalizedKeyword.length;
+    }
+  }
+
+  return bestMatch;
+}
+
+/**
+ * Checks whether a single active rule matches a comment text and optional mediaId.
  */
 export function doesRuleMatchComment(
   rule: Pick<KeywordRule, "keyword" | "matchMode" | "mediaId" | "isActive">,
   commentText: string,
   mediaId?: string | null
 ): boolean {
-  if (!rule.isActive) return false;
+  return findMatchedKeyword(rule, commentText, mediaId) !== null;
+}
 
-  if (rule.mediaId && rule.mediaId.trim().length > 0) {
-    if (!mediaId || rule.mediaId.trim() !== mediaId.trim()) {
-      return false;
+export interface MatchedRuleResult {
+  rule: KeywordRule;
+  matchedKeyword: string;
+}
+
+/**
+ * Finds the best matching active rule and the exact keyword variant that triggered it.
+ * Priority:
+ *   1. Media-specific rules matching `mediaId`
+ *   2. Exact matches before contains matches
+ *   3. Longer (more specific) matched keyword variant before shorter ones
+ *   4. Older rules first (deterministic)
+ */
+export function findMatchingRuleWithKeyword(
+  rules: KeywordRule[],
+  commentText: string,
+  mediaId?: string | null
+): MatchedRuleResult | null {
+  const matches: MatchedRuleResult[] = [];
+
+  for (const rule of rules) {
+    const matchedKeyword = findMatchedKeyword(rule, commentText, mediaId);
+    if (matchedKeyword !== null) {
+      matches.push({ rule, matchedKeyword });
     }
   }
 
-  const normalizedComment = normalizeText(commentText);
-  const normalizedKeyword = normalizeText(rule.keyword);
+  if (matches.length === 0) return null;
 
-  if (!normalizedComment || !normalizedKeyword) return false;
+  matches.sort((a, b) => {
+    const aSpecific = a.rule.mediaId ? 1 : 0;
+    const bSpecific = b.rule.mediaId ? 1 : 0;
+    if (aSpecific !== bSpecific) return bSpecific - aSpecific;
 
-  if (rule.matchMode === "exact") {
-    return normalizedComment === normalizedKeyword;
-  }
+    const aExact = a.rule.matchMode === "exact" ? 1 : 0;
+    const bExact = b.rule.matchMode === "exact" ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
 
-  return normalizedComment.includes(normalizedKeyword);
+    const lenDiff =
+      normalizeText(b.matchedKeyword).length - normalizeText(a.matchedKeyword).length;
+    if (lenDiff !== 0) return lenDiff;
+
+    return a.rule.createdAt.getTime() - b.rule.createdAt.getTime();
+  });
+
+  return matches[0];
 }
 
 /**
  * Finds the best matching active rule for a comment.
- * Priority:
- *   1. Media-specific rules matching `mediaId`
- *   2. Exact matches before contains matches
- *   3. Longer (more specific) keywords before shorter keywords
- *   4. Older rules first (deterministic)
  */
 export function findMatchingRule(
   rules: KeywordRule[],
   commentText: string,
   mediaId?: string | null
 ): KeywordRule | null {
-  const matching = rules.filter((rule) => doesRuleMatchComment(rule, commentText, mediaId));
-  if (matching.length === 0) return null;
-
-  matching.sort((a, b) => {
-    const aSpecific = a.mediaId ? 1 : 0;
-    const bSpecific = b.mediaId ? 1 : 0;
-    if (aSpecific !== bSpecific) return bSpecific - aSpecific;
-
-    const aExact = a.matchMode === "exact" ? 1 : 0;
-    const bExact = b.matchMode === "exact" ? 1 : 0;
-    if (aExact !== bExact) return bExact - aExact;
-
-    const lenDiff = b.keyword.trim().length - a.keyword.trim().length;
-    if (lenDiff !== 0) return lenDiff;
-
-    return a.createdAt.getTime() - b.createdAt.getTime();
-  });
-
-  return matching[0];
+  return findMatchingRuleWithKeyword(rules, commentText, mediaId)?.rule ?? null;
 }

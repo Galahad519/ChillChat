@@ -3,7 +3,8 @@ import { isAuthenticatedRequest } from "@/lib/auth-node";
 import {
   buildFollowUpPayload,
   buildFollowUpText,
-  findMatchingRule,
+  findMatchingRuleWithKeyword,
+  parseKeywords,
   parsePublicReplies,
   pickRandomPublicReply,
 } from "@/lib/matcher";
@@ -86,14 +87,15 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const matchedRule = findMatchingRule(activeRules, text, mediaId);
+  const match = findMatchingRuleWithKeyword(activeRules, text, mediaId);
 
-  if (!matchedRule) {
+  if (!match) {
     return NextResponse.json(
       {
         matched: false,
         reason: "NO_MATCH",
         message: "Aucune règle active ne correspond à ce commentaire et cette portée.",
+        matchedKeyword: null,
         rule: null,
         selectedPublicReply: null,
         dmPreview: null,
@@ -102,6 +104,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const { rule: matchedRule, matchedKeyword } = match;
+  const ruleKeywords = parseKeywords(matchedRule.keyword);
   const publicReplyVariants = parsePublicReplies(matchedRule.publicReplies);
   const selectedPublicReply = pickRandomPublicReply(matchedRule.publicReplies);
   const followUpText = buildFollowUpText(matchedRule.followUpMessage, matchedRule.followUpUrl);
@@ -112,9 +116,11 @@ export async function POST(request: NextRequest) {
       matched: true,
       reason: "MATCHED",
       message: "Correspondance trouvée. Aucun appel Meta n'a été effectué (mode simulation).",
+      matchedKeyword,
       rule: {
         id: matchedRule.id,
         keyword: matchedRule.keyword,
+        keywords: ruleKeywords,
         matchMode: matchedRule.matchMode,
         mediaId: matchedRule.mediaId,
         dmMessage: matchedRule.dmMessage,
